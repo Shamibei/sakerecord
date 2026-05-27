@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Voice Recorder</title>
+  <style>
+    body { font-family: sans-serif; max-width: 600px; margin: auto; padding: 2rem; }
+    button { margin: 0.5rem; padding: 0.5rem 1rem; font-size: 1rem; cursor: pointer; }
+    #sentence { margin-bottom: 1rem; font-size: 1.2rem; }
+  </style>
+</head>
+<body>
+  <h1>Voice Recorder</h1>
+  <div id="sentence"></div>
+  <button onclick="startRecording()">Start</button>
+  <button onclick="stopRecording()">Stop</button>
+  <button onclick="submitRecording()">Submit</button>
+  <button onclick="repeatSentence()">Repeat</button>
+  <button onclick="skipSentence()">Skip</button>
+  <button onclick="restartAll()">Restart All</button>
+  <br><br>
+  <audio id="player" controls></audio>
+
+  <hr>
+<h2>Manual Upload</h2>
+<form id="manualUploadForm">
+  <label for="manualFile">Audio File :</label><br>
+  <input type="file" id="manualFile" name="file" accept="audio/*" required><br><br>
+
+
+  <label for="manualSentence">Sentence:</label><br>
+  <textarea id="manualSentence" name="sentence" rows="2" style="width:100%;" required></textarea><br><br>
+
+  <button type="submit">Upload</button>
+</form>
+<div id="manualStatus"></div>
+
+
+  <hr>
+  <h2>Navigation</h2>
+  <div style="margin-bottom: 1rem;">
+    <button onclick="window.location.href='/view'">View Recordings</button>
+    <button onclick="window.location.href='/download'">Download All</button>
+  </div>
+  <hr>
+
+  <script>
+    let sentences = [];
+    let current = parseInt(localStorage.getItem("currentIndex") || "0");
+    let mediaRecorder;
+    let audioChunks = [];
+    let audioBlob;
+    const sentenceDiv = document.getElementById('sentence');
+    const player = document.getElementById('player');
+
+    async function fetchSentences() {
+      const res = await fetch('/sentences');
+      const data = await res.json();
+      sentences = data;
+      loadSentence();
+    }
+
+    function loadSentence() {
+      if (current < sentences.length) {
+        sentenceDiv.textContent = `Sentence [${current + 1}/${sentences.length}]: "${sentences[current].text}"`;
+      } else {
+        sentenceDiv.textContent = "All done! Thank you.";
+      }
+    }
+
+    async function startRecording() {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(stream);
+      audioChunks = [];
+
+      mediaRecorder.ondataavailable = event => {
+        console.log("Data available:", event.data);
+        audioChunks.push(event.data);
+      };
+
+      mediaRecorder.onstop = () => {
+        audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+        player.src = URL.createObjectURL(audioBlob);
+        player.load();
+        console.log("Blob size:", audioBlob.size);
+      };
+
+      mediaRecorder.start();
+      console.log("Recording started");
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+    }
+
+    async function submitRecording() {
+      if (!audioBlob) {
+        alert("Please record and review before saving.");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('file', audioBlob, 'audio.webm');
+      formData.append('sentence', sentences[current].text);
+      formData.append('index', sentences[current].index);
+
+      await fetch('/upload', {
+        method: 'POST',
+        body: formData
+      });
+
+      current++;
+      localStorage.setItem("currentIndex", current);
+      audioBlob = null;
+      player.src = "";
+      loadSentence();
+    }
+
+    function repeatSentence() {
+      player.src = "";
+      audioBlob = null;
+      loadSentence();
+    }
+
+    function skipSentence() {
+      current++;
+      localStorage.setItem("currentIndex", current);
+      audioBlob = null;
+      player.src = "";
+      loadSentence();
+    }
+
+    function restartAll() {
+      if (confirm("Are you sure you want to restart all progress?")) {
+        current = 0;
+        localStorage.setItem("currentIndex", current);
+        audioBlob = null;
+        player.src = "";
+        loadSentence();
+      }
+    }
+
+    fetchSentences();
+
+    document.getElementById("manualUploadForm").addEventListener("submit", async function (e) {
+  e.preventDefault();
+
+  const fileInput = document.getElementById("manualFile");
+  const sentenceInput = document.getElementById("manualSentence");
+  const statusDiv = document.getElementById("manualStatus");
+
+  if (!fileInput.files.length) {
+    statusDiv.textContent = "Please select a file.";
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", fileInput.files[0]);
+  formData.append("sentence", sentenceInput.value);
+
+  try {
+    const response = await fetch("/upload/manual", {
+      method: "POST",
+      body: formData
+    });
+
+    const result = await response.json();
+    if (result.status === "ok") {
+      statusDiv.textContent = `Uploaded successfully as index ${result.index}`;
+      fileInput.value = "";
+      sentenceInput.value = "";
+    } else {
+      statusDiv.textContent = `Upload failed: ${result.message}`;
+    }
+  } catch (err) {
+    statusDiv.textContent = "Upload error: " + err.message;
+  }
+});
+
+  </script>
+</body>
+</html>
